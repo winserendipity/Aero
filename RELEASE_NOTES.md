@@ -1,4 +1,3 @@
-[RELEASE_NOTES.md](https://github.com/user-attachments/files/36080870/RELEASE_NOTES.md)
 # Aero 1.0.0 — first public release
 
 Aero is a Windows 11 desktop editor for seamless photo and video carousels on Instagram, Facebook and Threads. 1.0.0 is the first public release. It follows the 0.0.1 beta and brings a redesigned interface, much faster and lighter exporting, per-video sound control and a number of fixes.

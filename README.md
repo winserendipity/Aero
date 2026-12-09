@@ -32,15 +32,16 @@
 3. [Platform and compatibility](#platform-and-compatibility)
 4. [Built with](#built-with)
 5. [System requirements](#system-requirements)
-6. [Screenshots](#screenshots)
-7. [How Aero helps photographers and creators](#how-aero-helps-photographers-and-creators)
-8. [Features](#features)
-9. [Getting started](#getting-started)
-10. [Documentation](#documentation)
-11. [Known limitations](#known-limitations)
-12. [Feedback and bug reports](#feedback-and-bug-reports)
-13. [Project status and roadmap](#project-status-and-roadmap)
-14. [Credits and license](#credits-and-license)
+6. [What's new](#whats-new-in-this-version)
+7. [Screenshots](#screenshots)
+8. [How Aero helps photographers and creators](#how-aero-helps-photographers-and-creators)
+9. [Features](#features)
+10. [Getting started](#getting-started)
+11. [Documentation](#documentation)
+12. [Known limitations](#known-limitations)
+13. [Feedback and bug reports](#feedback-and-bug-reports)
+14. [Project status and roadmap](#project-status-and-roadmap)
+15. [Credits and license](#credits-and-license)
 
 ---
 
@@ -101,14 +102,67 @@ Aero is built and tested for Windows 11 desktop. It does not need a GPU or an in
 
 ---
 
+## What's new in this version
+
+<p align="center">
+  <img src="docs/screenshots/showcase.png" alt="Curved text, glow, neon and extrude effects with arrow brushes across slides" width="820">
+</p>
+
+### Text effects, curve and advanced styles
+
+Every text layer now has four tabs: **Font**, **Effects**, **Shape** and **Advanced**. Effects, Shape and Advanced each have an **on/off switch**, so you can compare against the plain text or go back to an earlier idea without redoing anything.
+
+<p align="center">
+  <img src="docs/screenshots/text_panels.png" alt="Font, Effects, Shape and Advanced tabs of the text panel" width="900">
+</p>
+
+| Tab | What it does |
+| --- | --- |
+| **Effects** | Shadow, lift, hollow, outline, glow, neon, echo, glitch, extrude and more, with colour, amount and angle controls. |
+| **Shape (Curve)** | Bend text along an arc. The **Curve** slider goes from -100 to 100; at ±100 the text forms a full circle. Letters keep their shape and are not stretched. |
+| **Advanced** | Ready-made text styles in uniform preview tiles. Effects follow the curve. |
+
+<p align="center">
+  <img src="docs/screenshots/text_effects.png" alt="Effects tab" width="280">
+  <img src="docs/screenshots/text_shape.png" alt="Shape tab with curve slider" width="280">
+  <img src="docs/screenshots/text_advanced.png" alt="Advanced tab" width="280">
+</p>
+
+### Arrow brushes
+
+Draw arrows straight onto the canvas with the mouse. Choose from 12 styles (classic, solid, sketch, brush, dashed, dotted, double, block, outline, chalk, wavy, dot), then set colour, thickness and head size. Arrows stay editable layers.
+
+<p align="center">
+  <img src="docs/screenshots/brushes.png" alt="Arrow brush panel" width="420">
+</p>
+
+### iPhone-ready export
+
+A new **Export for** preset (iPhone, Instagram, Facebook, Threads, Maximum quality or Custom) sets everything for you. Videos are capped in bitrate and frame rate so they import on iPhone, and the default photo format is JPEG. Options include photo format (JPEG, PNG, HEIC, HEIF) and resolution, video format (H.264 MP4, HEVC H.265 MP4, Maximum near-lossless), quality, size and frame rate cap.
+
+<p align="center">
+  <img src="docs/screenshots/export.png" alt="Export window with the iPhone preset" width="420">
+  <img src="docs/screenshots/export_custom.png" alt="Custom export with HEVC and AMD Radeon encoder" width="420">
+</p>
+
+### GPU video encoding: NVIDIA and AMD Radeon
+
+The **Video encoder** option supports NVIDIA (NVENC), AMD Radeon (AMF) and automatic detection. If a GPU encoder is not available, Aero tests it first and falls back to the processor automatically.
+
+> AMD Radeon encoding is new and has been tested for command setup and fallback only. Please report your results if you have a Radeon card.
+
+See the full list in [RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+---
+
 ## Screenshots
 
 | | |
 | --- | --- |
 | **Start screen**<br><img src="docs/screenshots/start.png" width="440"> | **New project**<br><img src="docs/screenshots/new_project.png" width="440"> |
 | **Templates**<br><img src="docs/screenshots/templates.png" width="440"> | **Collage grids**<br><img src="docs/screenshots/grids.png" width="440"> |
-| **Text**<br><img src="docs/screenshots/text.png" width="440"> | **Settings**<br><img src="docs/screenshots/settings.png" width="440"> |
-| **Trim video**<br><img src="docs/screenshots/trim.png" width="440"> | **Export**<br><img src="docs/screenshots/export.png" width="440"> |
+| **Text effects**<br><img src="docs/screenshots/text_effects.png" width="300"> | **Settings**<br><img src="docs/screenshots/settings.png" width="440"> |
+| **Trim video**<br><img src="docs/screenshots/trim.png" width="440"> | **Export (iPhone preset)**<br><img src="docs/screenshots/export.png" width="440"> |
 
 ---
 

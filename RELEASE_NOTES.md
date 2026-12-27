@@ -1,3 +1,4 @@
+[RELEASE_NOTES.md](https://github.com/user-attachments/files/36896461/RELEASE_NOTES.md)
 # Aero 1.0.0 — first public release
 
 Aero is a Windows 11 desktop editor for seamless photo and video carousels on Instagram, Facebook and Threads. 1.0.0 is the first public release. It follows the 0.0.1 beta and brings a redesigned interface, much faster and lighter exporting, per-video sound control and a number of fixes.
@@ -21,6 +22,14 @@ Aero is a Windows 11 desktop editor for seamless photo and video carousels on In
 - **iPhone-ready export.** New *Export for* presets, a *Video format* choice (H.264 MP4, HEVC / H.265 MP4 or Maximum near-lossless), *Video quality*, *Video size* (small / slide / double) and *Frame rate* options, a JPEG / HEIC photo format that opens on iPhone, and bitrate-capped video so files no longer grow to ~3 GB that Photos, Files, Drive and Telegram refuse.
 - **Video encoder choice on export.** *Processor*, *Graphics card - automatic*, *NVIDIA GeForce / RTX* (NVENC) or *AMD Radeon* (AMF), each with H.264 or HEVC. Aero falls back to the processor if the graphics card cannot be used.
 - **Computer load control.** *Balanced* (about a third of the processor, one thread on each of a few physical cores), *Gentle* (2 cores) and *Fast* modes. On Windows, Balanced and Gentle apply a hard CPU ceiling and lower priority, so CPU use and temperatures stay down. The export window shows the limits in force; the final message repeats them.
+
+### Pixel-accurate snapping
+- Photos now snap **exactly** onto slide edges, slide cuts and neighbouring layers. Qt padded every selectable photo by half a pixel per side, so edges (and Fill Height / Fill Width / Fill Width 2x, crop and the X / Y / Width / Height boxes) could be up to 1 px off when zoomed in. Photo sizes shown in Properties are now the true pixel size.
+- Large or adjusted photos (drawn from a screen-sized copy) now keep their exact height as well as width; before, the height could be a pixel or more short, leaving a gap at the slide cut, and it changed after adding a slide, undo or reopening. Positions and scale are also saved at full precision.
+- Cropped photos are now cropped exactly, not rounded to whole source pixels, so a crop snapped to the slide edges (for example after Fill Width 2x) ends exactly on the slide cut at any zoom, and stays there after adding a slide.
+- "Slide N" labels stay sharp and readable at any zoom.
+- The pink slide-cut guide and the snap guide are now 1 px slim, so you can judge an edge exactly.
+- Advanced text styles use uniform white tiles, matching Effects.
 
 ### Faster, lighter exporting
 - Video slides export at up to 2× and use far less memory. A HEIC Maximum Quality 4× export with video no longer pushes RAM to the limit.

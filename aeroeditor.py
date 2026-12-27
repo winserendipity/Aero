@@ -116,10 +116,47 @@ class KeepAlive:
         return False
 
 
+LSIZE = {}      # pixmap cache key -> (width, height) the layer really has; a screen-sized copy only knows its size through one ratio
+
+
+def note_lsize(pm, w, h, meta=None):
+    """Remember the exact size a layer really has. w, h = size of the stored picture in full-resolution pixels (a screen-sized copy
+    only keeps one ratio, so the height it implies can be a pixel or more off). meta = (dx, dy, cw, ch): the crop does not have to
+    start / end on whole source pixels - the layer shows exactly that part of the stored picture, so edges land on the slide cut."""
+    dx, dy, cw, ch = meta if meta else (0.0, 0.0, float(w), float(h))
+    LSIZE[pm.cacheKey()] = (cw, ch, dx, dy, float(w), float(h))
+
+
 class PhotoItem(QGraphicsPixmapItem):
     """A photo layer. A photo can be drawn from a smaller, screen-sized copy (device-pixel ratio below 1) that still has the
     layer's full logical size; Qt works out the clickable area of a plain pixmap item from the stored pixels, which would
     leave only the top-left part clickable. This one always uses its full logical rectangle."""
+
+    def boundingRect(self):
+        """The exact picture rectangle. Qt adds half a pixel on every side to a selectable pixmap item, which made snapping,
+        Fill Height / Fill Width and the size boxes land up to one pixel off; this keeps edges exactly on the slide cuts."""
+        pm = self.pixmap()
+        if pm.isNull():
+            return QRectF()
+        o = self.offset()
+        e = LSIZE.get(pm.cacheKey())
+        if e is None:
+            sz = pm.deviceIndependentSize()
+            return QRectF(o.x(), o.y(), sz.width(), sz.height())
+        return QRectF(o.x(), o.y(), e[0], e[1])
+
+    def paint(self, p, opt, widget=None):
+        pm = self.pixmap()
+        if pm.isNull():
+            return
+        p.setRenderHint(QPainter.SmoothPixmapTransform, self.transformationMode() == Qt.SmoothTransformation)
+        e = LSIZE.get(pm.cacheKey())
+        if e is None:
+            src = QRectF(pm.rect())
+        else:
+            kx, ky = pm.width() / max(e[4], 1e-9), pm.height() / max(e[5], 1e-9)
+            src = QRectF(e[2] * kx, e[3] * ky, e[0] * kx, e[1] * ky)
+        p.drawPixmap(self.boundingRect(), pm, src)
 
     def shape(self):
         p = QPainterPath()
@@ -1769,7 +1806,7 @@ class Canvas(QGraphicsScene):
                 p.drawRect(r)
             p.restore()
         if self.show_guides:
-            pen = QPen(QColor(255, 80, 120), 3, Qt.DashLine)
+            pen = QPen(QColor(255, 80, 120), 1, Qt.DashLine)      # slim, so a layer edge on the cut can be judged exactly
             pen.setCosmetic(True)
             p.setPen(pen)
             for i in range(1, self.n):
@@ -1786,10 +1823,19 @@ class Canvas(QGraphicsScene):
         f.setWeight(QFont.DemiBold)
         p.setFont(f)
         p.setPen(UI_LABEL)
+        wt = p.worldTransform()                       # labels are drawn in screen space: huge scaled text turned into broken letters when zoomed in
+        p.save()
+        p.resetTransform()
+        f2 = QFont(f)
+        f2.setPixelSize(12)
+        f2.setWeight(QFont.DemiBold)
+        p.setFont(f2)
         for k in range(self.n * self.rows):
-            p.drawText(QPointF((k % self.n) * self.pw + 2 * px, (k // self.n) * self.ph - 9 * px), f"Slide {k + 1}")
+            q = wt.map(QPointF((k % self.n) * self.pw + 2 * px, (k // self.n) * self.ph - 9 * px))
+            p.drawText(QPointF(round(q.x()), round(q.y())), f"Slide {k + 1}")
+        p.restore()
         if self.snap_lines:
-            pen = QPen(QColor(0, 220, 200), 2)
+            pen = QPen(QColor(0, 220, 200), 1)
             pen.setCosmetic(True)
             p.setPen(pen)
             for kind, t in self.snap_lines:
@@ -4123,8 +4169,12 @@ class TextPanel(QDialog):
         v.addWidget(self.adv_chk)
         items = []
         for name, fams, bold, fx, col, fxc, amt in TEXT_STYLES:
-            st = FxState(fx, col, fxc, amt, 45)              # every style is previewed the same way: "Ag" on one dark tile
-            items.append((name, fx_thumb(st, "Ag", self.style_font(fams), bold, 0, 78, "#241b3d"), name))
+            pc = QColor(col)
+            if pc.lightnessF() > 0.72:                        # pale text would vanish on a white tile: preview it in a deeper shade of the effect colour
+                pc = QColor(fxc)
+                pc = QColor.fromHslF(pc.hslHueF() if pc.hslHueF() >= 0 else 0, min(1.0, pc.hslSaturationF() + 0.1), min(pc.lightnessF(), 0.5))
+            st = FxState(fx, pc.name(), fxc, amt, 45)         # every style is previewed the same way: "Ag" on a white tile, like Effects
+            items.append((name, fx_thumb(st, "Ag", self.style_font(fams), bold, 0, 78, "#ffffff"), name))
         w, self.style_btns = self.tile_grid(items, 3, self.set_style)
         sa = QScrollArea()
         sa.setWidgetResizable(True)
@@ -5807,7 +5857,8 @@ def safe_fps(W, H, fps, vfmt):
 
 def encoder_cmd(ff, W, H, fs, aud, out, level, threads=0, vfmt="max", vq="high"):
     """ffmpeg command line. level 0 = best (processor: near-lossless H.264 for vfmt 'max', else iPhone-ready H.264 with a bitrate ceiling),
-    -1 = NVIDIA H.264, 3 = H.265 (HEVC) processor, 4 = HEVC NVIDIA, 1 = plain H.264 (maximum compatibility),
+    -1 = NVIDIA H.264, 3 = H.265 (HEVC) processor, 4 = HEVC NVIDIA, 5 / 6 = H.264 / HEVC on an AMD Radeon card (AMF),
+    7 / 8 = the same with the fewest AMF options (for older AMD drivers), 1 = plain H.264 (maximum compatibility),
     2 = MPEG-4 part 2 (only if H.264 is missing from this ffmpeg). Audio is copied when it is already AAC."""
     cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
            "-video_size", f"{W}x{H}", "-framerate", fs, "-i", "-"]
@@ -5838,6 +5889,22 @@ def encoder_cmd(ff, W, H, fs, aud, out, level, threads=0, vfmt="max", vq="high")
         cq = str({"small": 28, "high": 23, "max": 19}.get(vq, 23))
         cmd += ["-c:v", "hevc_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", cq, "-b:v", "0", *vbv, "-profile:v", "main",
                 "-r", fs, "-vf", tv, *col, "-tag:v", "hvc1", "-movflags", "+faststart"]
+    elif level in (5, 6, 7, 8):      # AMD Radeon graphics card (AMF encoder): fast, hardly any CPU
+        hevc = level in (6, 8)
+        avg = None if rate is None else max(int(rate * 0.55), 3)           # average bitrate; the peak is capped by `rate`
+        if rate is None:                                                    # near-lossless request: constant quality, no ceiling
+            qp = "16" if not hevc else "18"
+            rc = ["-rc", "cqp", "-qp_i", qp, "-qp_p", qp] + ([] if hevc else ["-qp_b", qp])
+        else:
+            rc = ["-rc", "vbr_peak", "-b:v", f"{avg * 1000}", *vbv] if level in (5, 6) else ["-b:v", f"{avg * 1000}", *vbv]
+        cmd += ["-c:v", "hevc_amf" if hevc else "h264_amf"]
+        if level in (5, 6):
+            cmd += ["-usage", "transcoding", "-quality", "quality", *rc]
+            if not hevc:
+                cmd += ["-profile:v", "high"]
+        else:
+            cmd += rc
+        cmd += ["-r", fs, "-vf", tv, *col, "-tag:v", "hvc1" if hevc else "avc1", "-movflags", "+faststart"]
     elif level == 3:         # HEVC / H.265 on the processor
         xp = "log-level=error:rc-lookahead=10:bframes=3" + (f":pools={int(threads)}:frame-threads={min(max(threads // 2, 1), 2)}" if threads else "")
         cmd += ["-c:v", "libx265", "-preset", "veryfast", "-x265-params", xp, "-crf", str(crf), *vbv, "-profile:v", "main", "-r", fs,
@@ -5865,18 +5932,27 @@ def run_hidden(cmd, low_priority=False, **kw):
     return subprocess.Popen(cmd, **kw)
 
 
-def preflight_encoder(ff, aud, fs, folder, gpu=False, size=(1080, 1350), vfmt="max", vq="high"):
+GPU_LEVELS = (-1, 4, 5, 6, 7, 8)             # encoder levels that run on a graphics card
+
+
+def encoder_order(gpu, vfmt):
+    """Encoder levels to try, best first. gpu: "" (processor), "nvidia", "amd" or "auto" (any graphics card that works)."""
+    gpu = {True: "nvidia", False: "", None: ""}.get(gpu, gpu)
+    if vfmt == "hevc":
+        cards = {"nvidia": (4, 3, -1), "amd": (6, 8, 3, 5, 7), "auto": (4, 6, 8, 3, -1, 5, 7)}.get(gpu, (3,))
+    else:
+        cards = {"nvidia": (-1,), "amd": (5, 7), "auto": (-1, 5, 7)}.get(gpu, ())
+    return tuple(cards) + (0, 1, 2)
+
+
+def preflight_encoder(ff, aud, fs, folder, gpu="", size=(1080, 1350), vfmt="max", vq="high"):
     """Try a 3-frame test encode with the real settings; returns (level, log). Picks the best level that works.
-    gpu=True tries the graphics-card encoder first (tested at the real video size)."""
+    gpu = "nvidia" / "amd" / "auto" tries the graphics-card encoder first (tested at the real video size)."""
     log = []
     test = Path(folder) / ".aero_encoder_test.mp4"
-    if vfmt == "hevc":
-        order = (4, 3, -1, 0, 1, 2) if gpu else (3, 0, 1, 2)
-    else:
-        order = (-1, 0, 1, 2) if gpu else (0, 1, 2)
-    for level in order:
+    for level in encoder_order(gpu, vfmt):
         ef = tempfile.TemporaryFile()
-        tw, th = (size[0], size[1]) if level in (-1, 4) else (128, 128)
+        tw, th = (size[0], size[1]) if level in GPU_LEVELS else (128, 128)
         try:
             pc = run_hidden(encoder_cmd(ff, tw, th, fs, aud, test, level, 0, vfmt, vq), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=ef)
             try:
@@ -6039,7 +6115,7 @@ class ExportDialog(QDialog):
         self.n_videos, self.video_slides = n_videos, list(video_slides)
         self.setWindowTitle("Export")
         self.setFixedWidth(500)
-        self.fmt, self.scale, self.folder, self.auto, self.perf, self.gpu = "jpg", 2, "", auto_scale, "balanced", False
+        self.fmt, self.scale, self.folder, self.auto, self.perf, self.gpu = "jpg", 2, "", auto_scale, "balanced", ""
         self.vfmt, self.vq, self.vfps, self.vcap = "h264", "high", 0, 1.0
         self.sc = parent.scene
         self.busy = True
@@ -6106,8 +6182,13 @@ class ExportDialog(QDialog):
             self.vfp.addItem("At most 24 fps", 24)
             self.vfp.currentIndexChanged.connect(self.video_changed)
             self.venc = QComboBox()
-            self.venc.addItem("Processor", False)
-            self.venc.addItem("NVIDIA card (faster)", True)
+            self.venc.addItem("Processor", "")
+            self.venc.addItem("Graphics card - automatic (faster)", "auto")
+            self.venc.addItem("NVIDIA GeForce / RTX (faster)", "nvidia")
+            self.venc.addItem("AMD Radeon (faster)", "amd")
+            self.venc.setToolTip("Processor: best quality control. Graphics card: much faster and hardly any CPU heat. 'Automatic' "
+                                 "uses whichever card encoder works on this PC (NVIDIA NVENC or AMD AMF); if none works, "
+                                 "the processor is used and the result window says so.")
             grid = QGridLayout()
             grid.setHorizontalSpacing(10)
             grid.setVerticalSpacing(4)
@@ -6260,7 +6341,7 @@ class ExportDialog(QDialog):
                 elif vfmt == "hevc":
                     vt = (f"HEVC (H.265) keeps the same look in about half the size of H.264, and iPhones import it into Photos. "
                           f"Video bitrate is capped at about {rate:.0f} Mbit/s for 30 fps (about {rate * 7.5:.0f} MB per minute at most). "
-                          f"Encoding on the processor is slower; an NVIDIA card is much faster.")
+                          f"Encoding on the processor is slower; a graphics card (NVIDIA or AMD Radeon) is much faster.")
                 else:
                     vt = (f"H.264 plays and imports everywhere: iPhone Photos, Instagram, Facebook, Threads, Windows, Android. "
                           f"Video bitrate is capped at about {rate:.0f} Mbit/s for 30 fps (about {rate * 7.5:.0f} MB per minute at most), "
@@ -6298,7 +6379,7 @@ class ExportDialog(QDialog):
                 c.setValue("export_vfps", self.vfps)
         except Exception:
             pass
-        self.gpu = bool(self.venc.currentData()) if self.venc is not None else False
+        self.gpu = (self.venc.currentData() or "") if self.venc is not None else ""
         self.folder = self.loc.text().strip()
         try:
             Path(self.folder).mkdir(parents=True, exist_ok=True)
@@ -8768,7 +8849,7 @@ class Main(QMainWindow):
         return [i for i in self.scene.items() if isinstance(i, LAYERS)]
 
     def item_dict(self, it, z):
-        d = {"x": round(it.x(), 2), "y": round(it.y(), 2), "scale": round(it.scale(), 4),
+        d = {"x": round(it.x(), 4), "y": round(it.y(), 4), "scale": round(it.scale(), 8),
              "rot": round(it.rotation(), 2), "op": round(it.opacity(), 2), "z": z,
              "locked": bool(it.data(1)), "fx": bool(it.data(2)), "fy": bool(it.data(3)), "hidden": bool(it.data(8))}
         if isinstance(it, TextItem):
@@ -9275,7 +9356,7 @@ class Main(QMainWindow):
     DISPLAY_MAX = 2048                      # longest side of a filtered photo kept for drawing on screen
     BIG_PHOTO, BIG_SHOW = 3584, 3072        # an unfiltered photo larger than BIG_PHOTO is drawn from a BIG_SHOW copy
 
-    def process_image(self, orig, adj, crop, mid=None, preview=False):
+    def process_image(self, orig, adj, crop, mid=None, preview=False, sub=False):
         """Original photo -> photo after mask / crop / adjustments.
         On screen a filtered photo is computed at DISPLAY_MAX pixels (or 1000 while a slider moves) and stored with a
         device-pixel ratio, so the layer keeps its full logical size but only a fraction of the memory and filter time.
@@ -9290,6 +9371,7 @@ class Main(QMainWindow):
             if hit is None:
                 hit = orig.scaled(self.BIG_SHOW, self.BIG_SHOW, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 hit.setDevicePixelRatio(hit.width() / orig.width() * (1 + 1e-9))
+                note_lsize(hit, orig.width(), orig.height())
                 self.pcache[key] = hit
                 self.pcache_bytes += hit.width() * hit.height() * 4
             self.pcache.move_to_end(key)
@@ -9312,7 +9394,14 @@ class Main(QMainWindow):
                 mp.setCompositionMode(QPainter.CompositionMode_DestinationIn)
                 mp.drawImage(0, 0, mk)
                 mp.end()
-        if crop:
+        meta = None
+        if crop and sub:                                       # a photo layer: the crop is exact, not rounded to whole source pixels
+            fx0, fy0, fx1, fy1 = crop[0] * W, crop[1] * H, crop[2] * W, crop[3] * H
+            x0, y0 = max(0, min(W - 1, int(math.floor(fx0 + 1e-6)))), max(0, min(H - 1, int(math.floor(fy0 + 1e-6))))
+            x1, y1 = max(x0 + 1, min(W, int(math.ceil(fx1 - 1e-6)))), max(y0 + 1, min(H, int(math.ceil(fy1 - 1e-6))))
+            img = img.copy(x0, y0, x1 - x0, y1 - y0)
+            meta = (fx0 - x0, fy0 - y0, max(min(fx1, x1) - max(fx0, x0), 1e-3), max(min(fy1, y1) - max(fy0, y0), 1e-3))
+        elif crop:
             x0, y0 = int(crop[0] * W), int(crop[1] * H)
             img = img.copy(x0, y0, max(1, int(crop[2] * W) - x0), max(1, int(crop[3] * H) - y0))
         if adj and np is not None:
@@ -9324,6 +9413,7 @@ class Main(QMainWindow):
             pm = np_to_pixmap(adjust_rgb(rgb, adj), alpha)
             if pm.size() != full:
                 pm.setDevicePixelRatio(pm.width() / max(full.width(), 1) * (1 + 1e-9))      # logical size = the full size (nudge: float rounding)
+            note_lsize(pm, full.width(), full.height(), meta)
             if key is not None:
                 self.pcache[key] = pm
                 self.pcache_bytes += pm.width() * pm.height() * 4
@@ -9333,7 +9423,9 @@ class Main(QMainWindow):
         if not full_q and max(pm.width(), pm.height()) > self.BIG_PHOTO:
             small = pm.scaled(self.BIG_SHOW, self.BIG_SHOW, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             small.setDevicePixelRatio(small.width() / pm.width() * (1 + 1e-9))
+            note_lsize(small, pm.width(), pm.height(), meta)
             return small
+        note_lsize(pm, pm.width(), pm.height(), meta)
         return pm
 
     def watch_app_state(self):
@@ -9392,7 +9484,7 @@ class Main(QMainWindow):
         if orig is None:
             return
         adj, crop = json.loads(it.data(5) or "{}"), json.loads(it.data(6) or "null")
-        it.setPixmap(self.process_image(orig, adj, crop, it.data(7), preview))
+        it.setPixmap(self.process_image(orig, adj, crop, it.data(7), preview, sub=isinstance(it, PhotoItem)))
 
     # ---------- photos inside grids
     def cell_pixmap(self, g, i, preview=False):
@@ -9597,7 +9689,7 @@ class Main(QMainWindow):
         try:
             seam = ov.seam_targets() if (apply and it.scene() is self.scene and not st["keep"]) else {}
             if it.scene() is self.scene:
-                new = None if box.is_full() else [round(v, 4) for v in box.c]
+                new = None if box.is_full() else [round(v, 9) for v in box.c]
                 target = new if apply else st["old"]
                 self.change_crop(it, None, target)
                 if seam:
@@ -10739,7 +10831,8 @@ class Main(QMainWindow):
         fs = fps_str(fps)
         OW, OH = int(sc.pw * ex) // 2 * 2, int(sc.ph * ex) // 2 * 2
         auds = {k: [infos[v] for v in vmap[k] if infos[v]["audio"] and not v.muted] for k in vmap}
-        gpu = bool(getattr(limits, "gpu", False))
+        gpu = getattr(limits, "gpu", "") or ""
+        gpu = "nvidia" if gpu is True else gpu
         vfmt, vq = getattr(limits, "vfmt", "max"), getattr(limits, "vq", "high")
         level, log = preflight_encoder(FFMPEG, next((a for a in auds.values() if a), []), fs, folder, gpu, (OW, OH), vfmt, vq)
         if level is None:
@@ -10874,21 +10967,24 @@ class Main(QMainWindow):
             sound = f"sound kept from {len(has_snd) - n_mut} video(s), {n_mut} muted"
         else:
             sound = "original audio kept"
-        rate = video_rate_mbps(vfmt if (vfmt != "hevc" or level in (3, 4)) else "h264", vq, OW, OH, fps)
+        rate = video_rate_mbps(vfmt if (vfmt != "hevc" or level in (3, 4, 6, 8)) else "h264", vq, OW, OH, fps)
         cap_txt = "" if rate is None else f", bitrate capped at {rate:.0f} Mbit/s"
         note = ""
-        if level in (3, 4):
-            quality = "HEVC / H.265 (iPhone ready)" + (" on the graphics card" if level == 4 else "") + cap_txt
-        elif level == -1:
-            quality = ("H.264 (iPhone ready)" if vfmt != "max" else "high-quality H.264") + " on the graphics card" + cap_txt
+        card = {-1: "NVIDIA graphics card", 4: "NVIDIA graphics card", 5: "AMD Radeon graphics card", 6: "AMD Radeon graphics card",
+                7: "AMD Radeon graphics card", 8: "AMD Radeon graphics card"}.get(level)
+        is_hevc = level in (3, 4, 6, 8)
+        if is_hevc:
+            quality = "HEVC / H.265 (iPhone ready)" + (f" on the {card}" if card else "") + cap_txt
+        elif card:
+            quality = ("H.264 (iPhone ready)" if vfmt != "max" else "high-quality H.264") + f" on the {card}" + cap_txt
         else:
             quality = "near-lossless H.264" if vfmt == "max" else "H.264 (iPhone ready)" + cap_txt
-            if vfmt == "hevc":
+            if vfmt == "hevc" and level != 3:
                 note = " (HEVC was not available in this PC's encoder: H.264 was used instead)"
             elif level != 0:
                 note = " (compatibility mode: this PC's encoder could not use the best settings)"
-            if gpu:
-                note += " (the graphics card encoder was not available, the processor was used)"
+        if gpu and not card:
+            note += " (no graphics card encoder worked on this PC, the processor was used)"
         return done_n, err, f"videos {OW} x {OH} px, {fps:.3f} fps, {quality}, {sound}{note}"
 
     def export_images(self, slides, fmt, scale, folder, progress, base, per_slide, limits):
@@ -11020,7 +11116,7 @@ class Main(QMainWindow):
         total_units = len(img_slides) * per_slide + len(vmap) * frames
         done_img, err, done_vid, verr, vinfo = 0, None, 0, None, ""
         limits = ExportLimits(d.perf)
-        limits.gpu = getattr(d, "gpu", False)
+        limits.gpu = getattr(d, "gpu", "")
         limits.vfmt, limits.vq = getattr(d, "vfmt", "max"), getattr(d, "vq", "high")
         progress = ExportProgress(self, total_units)
         self.view.setUpdatesEnabled(False)           # the editor view behind the progress window does not need to redraw
